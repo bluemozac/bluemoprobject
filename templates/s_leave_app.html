@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+
+{% block title %}Leave Status{% endblock %}
+
+{% block additional_css %}
+<style>
+    .attachment-list {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+    }
+    .attachment-item {
+        display: flex;
+        align-items: center;
+        margin-bottom: 5px;
+    }
+    .attachment-icon {
+        margin-right: 5px;
+    }
+    .download-link {
+        color: #0066cc;
+        text-decoration: none;
+    }
+    .download-link:hover {
+        text-decoration: underline;
+    }
+    .no-attachments {
+        color: #666;
+        font-style: italic;
+    }
+    .withdraw-btn {
+        padding: 5px 10px;
+        background-color: #ff4444;
+        color: white;
+        border: none;
+        border-radius: 3px;
+        cursor: pointer;
+    }
+    .withdraw-btn:hover {
+        background-color: #cc0000;
+    }
+    .document-icon {
+        margin-right: 5px;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<h2>Leave Application Record</h2>
+<table border="1" style="width: 100%; border-collapse: collapse;">
+    <thead>
+        <tr>
+            <th>Action</th>
+            <th>Ref No.</th>
+            <th>Leave Type</th>
+            <th>Start Date</th>
+            <th>Start Time</th>
+            <th>End Date</th>
+            <th>End Time</th>
+            <th>Leave Days</th>
+            <th>Apply Time</th>
+            <th>Status</th>
+            <th>Remark</th>
+            <th>Approver</th>
+            <th>Attachments</th>
+            <th>Document</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for leave in leave_requests %}
+        <tr>
+            <td>
+                {% if leave.status == 'Pending' %}
+                    <button onclick="withdrawLeave('{{ leave.refno }}')" class="withdraw-btn">Return</button>
+                {% endif %}
+            </td>
+            <td>{{ leave.refno }}</td>
+            <td>{{ leave.leavetype }}</td>
+            <td>{{ leave.startdate }}</td>
+            <td>
+                {% if leave.start_time == 'FULL' %}
+                    Full Day
+                {% elif leave.start_time == 'AM' %}
+                    Morning
+                {% elif leave.start_time == 'PM' %}
+                    Afternoon
+                {% endif %}
+            </td>
+            <td>{{ leave.enddate }}</td>
+            <td>
+                {% if leave.end_time == 'FULL' %}
+                    Full Day
+                {% elif leave.end_time == 'AM' %}
+                    Morning
+                {% elif leave.end_time == 'PM' %}
+                    Afternoon
+                {% endif %}
+            </td>
+            <td>
+                {% if leave.leave_days == 0.5 %}
+                    Half Day
+                {% elif leave.leave_days and leave.leave_days|float % 1 == 0 %}
+                    {{ leave.leave_days|int }} days
+                {% else %}
+                    {{ leave.leave_days }} days
+                {% endif %}
+            </td>
+            <td>{{ leave.applytime }}</td>
+            <td>{{ leave.status }}</td>
+            <td>{{ leave.reason }}</td>
+            <td>{{ leave.approver }}</td>
+            <td>
+                {% if leave.attachments %}
+                    <ul class="attachment-list">
+                        {% for filename in leave.attachments.split(',') %}
+                            <li class="attachment-item">
+                                <span class="attachment-icon">📎</span>
+                                <a href="/download_attachment/{{ leave.refno }}/{{ filename }}" 
+                                   class="download-link" 
+                                   target="_blank">
+                                    {{ filename }}
+                                </a>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <span class="no-attachments">No attachments</span>
+                {% endif %}
+            </td>
+            <td>
+                {% if leave.status == 'Approved' %}
+                    <a href="/download_leave_pdf/{{ leave.refno }}" 
+                       class="download-link" 
+                       target="_blank">
+                        <span class="document-icon"></span>
+                        View
+                    </a>
+                {% else %}
+                    None
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}
+
+{% block additional_js %}
+<script>
+function withdrawLeave(refno) {
+    if (confirm('Confirm to withdraw this leave application?')) {
+        fetch('/withdraw_leave', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ refno: refno })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status === 'success') {
+                alert('Application withdrawn successfully');
+                location.reload();
+            } else {
+                alert('Withdrawal failed: ' + data.message);
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            alert('System error, please try again later');
+        });
+    }
+}
+</script>
+{% endblock %}

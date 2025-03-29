@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+
+{% block title %}Expenses Claim{% endblock %}
+
+{% block additional_css %}
+<style>
+    .form-container {
+        max-width: 800px;
+        margin: 0 auto;
+        padding: 20px;
+    }
+
+    .form-group {
+        margin-bottom: 15px;
+    }
+
+    .form-group label {
+        display: block;
+        margin-bottom: 5px;
+        font-weight: bold;
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 8px;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+    }
+
+    .expense-row {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 10px;
+    }
+
+    .expense-row input, .expense-row select {
+        flex: 1;
+    }
+
+    .btn {
+        padding: 10px 20px;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 14px;
+    }
+
+    .btn-primary {
+        background-color: #4CAF50;
+        color: white;
+    }
+
+    .btn-secondary {
+        background-color: #666;
+        color: white;
+    }
+
+    .btn-danger {
+        background-color: #f44336;
+        color: white;
+    }
+
+    .attachment-preview {
+        margin-top: 10px;
+    }
+
+    .attachment-preview img {
+        max-width: 200px;
+        max-height: 200px;
+        margin: 5px;
+    }
+
+    #expenseItems {
+        margin-bottom: 20px;
+    }
+
+    .total-amount {
+        font-size: 18px;
+        font-weight: bold;
+        margin-top: 20px;
+        text-align: right;
+    }
+
+    .alert {
+        padding: 15px;
+        margin-bottom: 20px;
+        border: 1px solid transparent;
+        border-radius: 4px;
+    }
+
+    .alert-success {
+        color: #155724;
+        background-color: #d4edda;
+        border-color: #c3e6cb;
+    }
+
+    .alert-error {
+        color: #721c24;
+        background-color: #f8d7da;
+        border-color: #f5c6cb;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="form-container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }}">
+                    {{ message }}
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <h2>Expenses Claim Form</h2>
+    <form id="expenseForm" method="POST" action="/submit_expense" enctype="multipart/form-data">
+        <div class="form-group">
+            <label for="claimDate">Claim Date:</label>
+            <input type="date" id="claimDate" name="claimDate" class="form-control" required>
+        </div>
+
+        <div id="expenseItems">
+            <h3>Expense Items</h3>
+            <div class="expense-row">
+                <input type="date" name="dates[]" class="form-control" required placeholder="Date">
+                <select name="types[]" class="form-control" required>
+                    <option value="">Select Type</option>
+                    <option value="Transportation">Transportation</option>
+                    <option value="Meals">Meals</option>
+                    <option value="Accommodation">Accommodation</option>
+                    <option value="Office Supplies">Office Supplies</option>
+                    <option value="Others">Others</option>
+                </select>
+                <input type="text" name="descriptions[]" class="form-control" required placeholder="Description">
+                <input type="number" name="amounts[]" class="form-control" required placeholder="Amount" step="0.01" onchange="calculateTotal()">
+                <button type="button" class="btn btn-danger" onclick="removeExpenseRow(this)">X</button>
+            </div>
+        </div>
+
+        <button type="button" class="btn btn-secondary" onclick="addExpenseRow()">Add Item</button>
+
+        <div class="total-amount">
+            Total Amount: $<span id="totalAmount">0.00</span>
+        </div>
+
+        <div class="form-group">
+            <label for="attachments">Attachments (Receipt Images):</label>
+            <input type="file" id="attachments" name="attachments[]" multiple accept="image/*,.pdf" class="form-control">
+            <div id="attachmentPreview" class="attachment-preview"></div>
+        </div>
+
+        <div class="form-group">
+            <label for="remarks">Remarks:</label>
+            <textarea id="remarks" name="remarks" class="form-control" rows="3"></textarea>
+        </div>
+
+        <button type="submit" class="btn btn-primary">Submit Claim</button>
+    </form>
+</div>
+{% endblock %}
+
+{% block additional_js %}
+<script>
+    function addExpenseRow() {
+        const container = document.getElementById('expenseItems');
+        const newRow = document.createElement('div');
+        newRow.className = 'expense-row';
+        newRow.innerHTML = `
+            <input type="date" name="dates[]" class="form-control" required placeholder="Date">
+            <select name="types[]" class="form-control" required>
+                <option value="">Select Type</option>
+                <option value="Transportation">Transportation</option>
+                <option value="Meals">Meals</option>
+                <option value="Accommodation">Accommodation</option>
+                <option value="Office Supplies">Office Supplies</option>
+                <option value="Others">Others</option>
+            </select>
+            <input type="text" name="descriptions[]" class="form-control" required placeholder="Description">
+            <input type="number" name="amounts[]" class="form-control" required placeholder="Amount" step="0.01" onchange="calculateTotal()">
+            <button type="button" class="btn btn-danger" onclick="removeExpenseRow(this)">X</button>
+        `;
+        container.appendChild(newRow);
+    }
+
+    function removeExpenseRow(button) {
+        button.parentElement.remove();
+        calculateTotal();
+    }
+
+    function calculateTotal() {
+        const amounts = document.getElementsByName('amounts[]');
+        let total = 0;
+        amounts.forEach(amount => {
+            total += parseFloat(amount.value) || 0;
+        });
+        document.getElementById('totalAmount').textContent = total.toFixed(2);
+    }
+
+    // 預覽附件圖片
+    document.getElementById('attachments').addEventListener('change', function(e) {
+        const preview = document.getElementById('attachmentPreview');
+        preview.innerHTML = '';
+        
+        [...e.target.files].forEach(file => {
+            if (file.type.startsWith('image/')) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = document.createElement('img');
+                    img.src = e.target.result;
+                    preview.appendChild(img);
+                }
+                reader.readAsDataURL(file);
+            } else {
+                const div = document.createElement('div');
+                div.textContent = file.name;
+                preview.appendChild(div);
+            }
+        });
+    });
+
+    // 設置當前日期為默認值
+    document.addEventListener('DOMContentLoaded', function() {
+        const today = new Date().toISOString().split('T')[0];
+        document.getElementById('claimDate').value = today;
+    });
+</script>
+{% endblock %}

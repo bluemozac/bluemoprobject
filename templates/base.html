@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>{% block title %}{% endblock %}</title>
+    <style>
+        /* 將所有共用的 CSS 放在這裡 */
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            min-height: 100vh;
+        }
+
+        #sidebar {
+            width: 200px;
+            background-color: #f1f1f1;
+            padding: 20px;
+            height: 100vh;
+            position: fixed;
+        }
+
+        #sidebar ul {
+            list-style-type: none;
+            padding: 0;
+        }
+
+        #sidebar li {
+            margin: 10px 0;
+        }
+
+        #sidebar a {
+            text-decoration: none;
+            color: #333;
+        }
+
+        #userInfo {
+            position: fixed;
+            top: 0;
+            right: 0;
+            padding: 20px;
+            background-color: #fff;
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+        }
+
+        #content {
+            margin-left: 250px;
+            padding: 80px 20px 20px;
+            flex-grow: 1;
+        }
+
+        .content-frame {
+            border: 1px solid #ddd;
+            padding: 20px;
+            min-height: 500px;
+            background-color: #fff;
+            border-radius: 5px;
+        }
+
+        .logout-btn {
+            padding: 8px 15px;
+            background-color: #f44336;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .logout-btn:hover {
+            background-color: #d32f2f;
+        }
+
+        /* 新增的 CSS */
+        .collapsible {
+            background-color: #f1f1f1;
+            cursor: pointer;
+            padding: 10px;
+            width: 100%;
+            border: none;
+            text-align: left;
+            outline: none;
+            font-size: 16px;
+            font-weight: bold;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .active, .collapsible:hover {
+            background-color: #e0e0e0;
+        }
+
+        .section-content {
+            display: none;
+            overflow: hidden;
+        }
+
+        .arrow {
+            border: solid #333;
+            border-width: 0 2px 2px 0;
+            display: inline-block;
+            padding: 3px;
+            transform: rotate(45deg);
+            transition: transform 0.3s;
+        }
+
+        .active .arrow {
+            transform: rotate(-135deg);
+        }
+
+        /* 新增 LOGO 相關的 CSS */
+        .logo-container {
+            text-align: center;
+            margin-bottom: 20px;
+            padding: 10px;
+        }
+
+        .logo-container img {
+            max-width: 150px;
+            height: auto;
+        }
+
+        .change-pwd-btn {
+            padding: 6px 12px;
+            background-color: #fbfbfb;
+            color: rgb(3, 0, 0);
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-right: 10px;
+            font-size: 10px;
+            line-height: 1.2;
+        }
+
+        .change-pwd-btn:hover {
+            background-color: #45a04939;
+        }
+
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.4);
+        }
+
+        .modal-content {
+            background-color: #fefefe;
+            margin: 15% auto;
+            padding: 20px;
+            border: 1px solid #888;
+            width: 80%;
+            max-width: 500px;
+            border-radius: 5px;
+        }
+
+        .close {
+            color: #aaa;
+            float: right;
+            font-size: 28px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        .close:hover {
+            color: black;
+        }
+
+        .form-group {
+            margin-bottom: 15px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 5px;
+        }
+
+        .form-group input {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+
+        .submit-btn {
+            background-color: #4CAF50;
+            color: white;
+            padding: 10px 15px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .submit-btn:hover {
+            background-color: #45a049;
+        }
+    </style>
+    {% block additional_css %}{% endblock %}
+</head>
+<body>
+    <!-- Left Sidebar -->
+    <div id="sidebar">
+        <!-- 在側邊欄最上方加入 LOGO -->
+        <div class="logo-container">
+            <img src="{{ url_for('capfile', filename='icon.png') }}" alt="Company Logo">
+        </div>
+
+        {% if is_approver %}
+        <button class="collapsible">
+            Approval
+            <span class="arrow"></span>
+        </button>
+        <div class="section-content">
+            <ul>
+                <li><a href="/a_expenses_claim">Expenses Claim</a></li>
+                <li><a href="/a_leave_app">Leave Application</a></li>
+            </ul>
+        </div>
+        {% endif %}
+        
+        <button class="collapsible">
+            ApplyForm
+            <span class="arrow"></span>
+        </button>
+        <div class="section-content">
+            <ul>
+                <li><a href="/expenses_claim">Expenses Claim</a></li>
+                <li><a href="/leave_application">Leave and Trip Application</a></li>
+            </ul>
+        </div>
+
+        <button class="collapsible">
+            ApplyForm Status
+            <span class="arrow"></span>
+        </button>
+        <div class="section-content">
+            <ul>
+                <li><a href="/s_expenses_claim">Expenses Claim</a></li>
+                <li><a href="/s_leave_app">Leave Application</a></li>
+            </ul>
+        </div>
+
+        
+
+        {% if is_hr %}
+        <button class="collapsible">
+            Management
+            <span class="arrow"></span>
+        </button>
+        <div class="section-content">
+            <ul>
+                <li><a href="/hr_leave_summary">Leave Summary</a></li>
+            </ul>
+        </div>
+        {% endif %}
+        {% if g.is_supperuser %}
+                <li><a href="/usersetting">User Management</a></li>
+        {% endif %}
+    </div>
+
+    <!-- Right Top Corner -->
+    <div id="userInfo">
+        <div style="text-align: right;">
+            <p style="margin-bottom: 5px;">Welcome, {{ username }}</p>
+            <button class="change-pwd-btn" type="button" onclick="showChangePasswordModal()">Change Password</button>
+        </div>
+        <button class="logout-btn" type="button" onclick="location.href='/logout'">Logout</button>
+    </div>
+
+    <!-- 添加修改密碼的模態框 -->
+    <div id="passwordModal" class="modal">
+        <div class="modal-content">
+            <span class="close">&times;</span>
+            <h2>Change Password</h2>
+            <form id="changePasswordForm">
+                <div class="form-group">
+                    <label for="oldPassword">Current Password:</label>
+                    <input type="password" id="oldPassword" name="oldPassword" required>
+                </div>
+                <div class="form-group">
+                    <label for="newPassword">New Password:</label>
+                    <input type="password" id="newPassword" name="newPassword" required>
+                </div>
+                <div class="form-group">
+                    <label for="confirmPassword">Confirm New Password:</label>
+                    <input type="password" id="confirmPassword" name="confirmPassword" required>
+                </div>
+                <button type="submit" class="submit-btn">Change Password</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Main Content Area -->
+    <div id="content">
+        <div class="content-frame">
+            {% block content %}{% endblock %}
+        </div>
+    </div>
+
+    {% block scripts %}{% endblock %}
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            var coll = document.getElementsByClassName("collapsible");
+            for (var i = 0; i < coll.length; i++) {
+                coll[i].addEventListener("click", function() {
+                    this.classList.toggle("active");
+                    var content = this.nextElementSibling;
+                    if (content.style.display === "block") {
+                        content.style.display = "none";
+                    } else {
+                        content.style.display = "block";
+                    }
+                });
+            }
+        });
+
+        function showChangePasswordModal() {
+            document.getElementById('passwordModal').style.display = 'block';
+        }
+
+        // 關閉模態框
+        document.querySelector('.close').onclick = function() {
+            document.getElementById('passwordModal').style.display = 'none';
+        }
+
+        // 點擊模態框外部時關閉
+        window.onclick = function(event) {
+            if (event.target == document.getElementById('passwordModal')) {
+                document.getElementById('passwordModal').style.display = 'none';
+            }
+        }
+
+        // 處理表單提交
+        document.getElementById('changePasswordForm').onsubmit = function(e) {
+            e.preventDefault();
+            
+            const oldPassword = document.getElementById('oldPassword').value;
+            const newPassword = document.getElementById('newPassword').value;
+            const confirmPassword = document.getElementById('confirmPassword').value;
+
+            if (newPassword !== confirmPassword) {
+                alert('新密碼與確認密碼不匹配！');
+                return;
+            }
+
+            fetch('/change_password', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    oldPassword: oldPassword,
+                    newPassword: newPassword
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    alert('密碼修改成功！');
+                    document.getElementById('passwordModal').style.display = 'none';
+                    document.getElementById('changePasswordForm').reset();
+                } else {
+                    alert(data.message || '密碼修改失敗！');
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('發生錯誤，請稍後再試！');
+            });
+        };
+    </script>
+    {% block additional_js %}{% endblock %}
+</body>
+</html> 

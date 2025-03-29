@@ -1,0 +1,1152 @@
+from flask import Flask, render_template, request, redirect, url_for, session, flash
+from flask import send_from_directory, current_app, send_file, jsonify, g
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from datetime import datetime, timedelta
+from database import get_db_connection, close_db_connection
+from functools import wraps
+import os
+from werkzeug.utils import secure_filename
+from docx import Document
+from docx.shared import Inches
+import shutil
+from zipfile import ZipFile
+from lxml import etree
+import secrets
+from config import Config
+import pythoncom
+from openpyxl import Workbook
+from io import BytesIO
+
+app = Flask(__name__)
+
+# 使用配置文件
+app.secret_key = Config.SECRET_KEY
+app.config['UPLOAD_FOLDER'] = Config.UPLOAD_FOLDER
+app.config['MAX_CONTENT_LENGTH'] = Config.MAX_CONTENT_LENGTH
+
+# 工具函數
+def get_user_approver_status(username):
+    """獲取用戶的 approver 狀態"""
+    db, cursor = get_db_connection()
+    try:
+        cursor.execute("SELECT approver FROM user WHERE username = %s", (username,))
+        result = cursor.fetchone()
+        return result['approver'] if result else False
+    finally:
+        close_db_connection(db, cursor)
+
+def generate_reference_number(prefix, table_name, ref_column='refno'):
+    """生成參考編號"""
+    db, cursor = get_db_connection()
+    try:
+        current_year = datetime.now().year
+        query = f"""
+        SELECT MAX({ref_column}) as max_refno FROM {table_name}
+        WHERE {ref_column} LIKE %s
+        """
+        cursor.execute(query, (f'{prefix}{current_year}%',))
+        result = cursor.fetchone()
+        max_refno = result['max_refno'] if result else None
+        
+        if max_refno:
+            last_num = int(max_refno[5:])
+            new_num = str(last_num + 1).zfill(3)
+            return f'{prefix}{current_year}{new_num}'
+        return f'{prefix}{current_year}001'
+    finally:
+        close_db_connection(db, cursor)
+
+def create_approval_link(refno, approvestep=1):
+    """創建審批鏈接"""
+    token = secrets.token_urlsafe(32)
+    expired_at = datetime.now() + timedelta(days=7)
+    
+    db, cursor = get_db_connection()
+    try:
+        query = """
+        INSERT INTO approval_links (refno, token, created_at, expired_at, approvestep)
+        VALUES (%s, %s, %s, %s, %s)
+        """
+        cursor.execute(query, (refno, token, datetime.now(), expired_at, approvestep))
+        db.commit()
+        return token
+    finally:
+        close_db_connection(db, cursor)
+
+def get_user_info(username, fields=None):
+    """獲取用戶信息"""
+    if not fields:
+        fields = ['*']
+    fields_str = ', '.join(fields)
+    
+    db, cursor = get_db_connection()
+    try:
+        query = f"SELECT {fields_str} FROM user WHERE username = %s"
+        cursor.execute(query, (username,))
+        return cursor.fetchone()
+    finally:
+        close_db_connection(db, cursor)
+
+def allowed_file(filename):
+    """檢查文件類型是否允許"""
+    return '.' in filename and \
+           filename.rsplit('.', 1)[1].lower() in Config.ALLOWED_EXTENSIONS
+
+def get_mime_type(filename):
+    """根據文件擴展名返回MIME類型"""
+    extension = filename.lower().split('.')[-1]
+    mime_types = {
+        'pdf': 'application/pdf',
+        'jpg': 'image/jpeg',
+        'jpeg': 'image/jpeg',
+        'png': 'image/png',
+        'gif': 'image/gif',
+        'doc': 'application/msword',
+        'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xls': 'application/vnd.ms-excel',
+        'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'txt': 'text/plain',
+        'csv': 'text/csv'
+    }
+    return mime_types.get(extension, 'application/octet-stream')
+
+# 文檔處理函數
+def process_document(refno, form_type, approver_username):
+    """處理文檔並生成 PDF"""
+    approved_path = os.path.join('approved', form_type, refno)
+    docx_path = os.path.join(approved_path, f'{refno}.docx')
+    pdf_path = os.path.join(approved_path, f'{refno}.pdf')
+    
+    pdf_created = False
+    if os.path.exists(docx_path):
+        try:
+            # 打開文檔
+            doc = Document(docx_path)
+            
+            # 處理簽名
+            for element in doc.element.body.iter():
+                if element.tag.endswith('sdt'):
+                    sdt_alias = element.find('.//w:alias', namespaces={'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'})
+                    if sdt_alias is not None and sdt_alias.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val') == 'Signature':
+                        signature_path = os.path.join('capfile', 'sign', f'{approver_username}.bmp')
+                        if os.path.exists(signature_path):
+                            sdtContent = element.find('.//w:sdtContent', namespaces={'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'})
+                            if sdtContent is not None:
+                                for child in list(sdtContent):
+                                    sdtContent.remove(child)
+                                
+                                p = doc.add_paragraph()
+                                r = p.add_run()
+                                r.add_picture(signature_path, width=Inches(1.5), height=Inches(0.6))
+                                
+                                new_p = p._element
+                                p._element.getparent().remove(p._element)
+                                sdtContent.append(new_p)
+            
+            # 保存修改後的文檔
+            doc.save(docx_path)
+            
+            # 轉換為 PDF
+            try:
+                import platform
+                if platform.system() == 'Windows':
+                    # Windows 環境使用 win32com
+                    pythoncom.CoInitialize()
+                    try:
+                        from win32com import client
+                        word = client.Dispatch('Word.Application')
+                        word.Visible = False
+                        doc = word.Documents.Open(os.path.abspath(docx_path))
+                        doc.SaveAs(os.path.abspath(pdf_path), FileFormat=17)
+                        doc.Close()
+                        word.Quit()
+                        pdf_created = True
+                    finally:
+                        pythoncom.CoUninitialize()
+                else:
+                    # Linux 環境使用 LibreOffice
+                    import subprocess
+                    cmd = ['soffice', '--headless', '--convert-to', 'pdf', '--outdir', 
+                           os.path.dirname(pdf_path), docx_path]
+                    process = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    if process.returncode == 0:
+                        pdf_created = True
+                    else:
+                        print(f"LibreOffice 轉換錯誤: {process.stderr.decode()}")
+                
+            except Exception as pdf_error:
+                print(f"PDF 轉換錯誤: {str(pdf_error)}")
+            
+        except Exception as doc_error:
+            print(f"處理文檔錯誤: {str(doc_error)}")
+    
+    return pdf_created, pdf_path if pdf_created else None
+
+def prepare_document(refno, form_type, template_name, replacements):
+    """準備文檔模板"""
+    approved_path = os.path.join('approved', form_type, refno)
+    if not os.path.exists(approved_path):
+        os.makedirs(approved_path)
+    
+    template_path = os.path.join('capfile', template_name)
+    new_file_path = os.path.join(approved_path, f'{refno}.docx')
+    
+    if os.path.exists(template_path):
+        # 複製模板文件
+        shutil.copy2(template_path, new_file_path)
+        
+        try:
+            # 使用 zipfile 打開 docx 文件
+            with ZipFile(new_file_path, 'r') as docx:
+                # 讀取 document.xml
+                xml_content = docx.read('word/document.xml')
+                tree = etree.fromstring(xml_content)
+                
+                # 定義命名空間
+                namespaces = {
+                    'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+                }
+                
+                # 替換文本
+                for text_element in tree.xpath('//w:t', namespaces=namespaces):
+                    text = text_element.text
+                    if text:
+                        new_text = text
+                        for key, value in replacements.items():
+                            new_text = new_text.replace(key, str(value))
+                        if new_text != text:
+                            text_element.text = new_text
+                
+                # 將修改後的 XML 寫回文件
+                with ZipFile(new_file_path, 'w') as new_docx:
+                    # 複製原始文件中的所有其他文件
+                    with ZipFile(template_path, 'r') as template_docx:
+                        for item in template_docx.filelist:
+                            if item.filename != 'word/document.xml':
+                                new_docx.writestr(item.filename, template_docx.read(item.filename))
+                    
+                    # 寫入修改後的 document.xml
+                    new_docx.writestr('word/document.xml', etree.tostring(tree))
+            
+            return True
+            
+        except Exception as doc_error:
+            print(f"處理 Word 文檔時發生錯誤: {str(doc_error)}")
+            return False
+    
+    return False
+
+# 裝飾器
+def login_required(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if 'username' not in session:
+            return redirect(url_for('login'))
+        g.username = session['username']
+        g.is_approver = get_user_approver_status(g.username)
+        g.is_hr = session.get('is_hr', False)
+        g.is_supperuser = session.get('supperuser', False)  # 添加這行
+        return f(*args, **kwargs)
+    return decorated_function
+
+def handle_errors(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        try:
+            return f(*args, **kwargs)
+        except Exception as e:
+            db = getattr(g, '_database', None)
+            if db is not None:
+                db.rollback()
+            print(f"Error in {f.__name__}: {str(e)}")
+            if request.is_json:
+                return jsonify({'error': str(e)}), 500
+            flash(f'Error: {str(e)}', 'error')
+            return redirect(url_for('base'))
+    return decorated_function
+
+def sendemail(mailtype, recipient_email, applicant, approver, refno, approval_link=None, total_amount=None, pdf_attachment=None):
+    """統一的郵件發送功能"""
+    if not Config.EMAIL_ENABLED:
+        print(f"Email sending is disabled. Would have sent {mailtype} email to {recipient_email}")
+        return
+        
+    smtp_server = Config.SMTP_SERVER
+    smtp_port = Config.SMTP_PORT
+    sender_email = Config.SMTP_SENDER
+    sender_password = Config.SMTP_PASSWORD
+
+    # 根據郵件類型設置主題和內容
+    email_templates = {
+        "leaveapply": {
+            "subject": f"{applicant} leave application",
+            "body": f"""
+Dear Deparmenthead,
+Applicant: {applicant}
+Ref_No: {refno}
+
+Quick Approval Link (valid for 7 days):
+{approval_link}
+"""
+        },
+        "leaveapply_reject": {
+            "subject": f"{approver} rejected your leave apply",
+            "body": f"""
+Dear {applicant},
+{approver} rejected your leave apply Ref_No: {refno}
+"""
+        },
+        "leaveapply_accessed": {
+            "subject": f"{approver} accessed your leave apply",
+            "body": f"""
+Dear {applicant},
+{approver} accessed your leave apply Ref_No: {refno}
+"""
+        },
+        "leaveapply_withdrawn": {
+            "subject": f"{applicant} has withdrawn leave application",
+            "body": f"""
+Dear {approver},
+
+{applicant} has withdrawn the leave application (Ref_No: {refno}).
+No further action is required.
+"""
+        },
+        "expenseclaim": {
+            "subject": f"{applicant} expense claim application",
+            "body": f"""
+Dear {approver},
+
+{applicant} has submitted an expense claim (Ref_No: {refno})
+{"Total Amount: $" + f"{float(total_amount):.2f}" if total_amount else ""}
+{"Quick Approval Link (valid for 7 days):\n" + approval_link if approval_link else ""}
+"""
+        },
+        "expenseclaim_approved": {
+            "subject": f"Your expense claim has been approved",
+            "body": f"""
+Dear {applicant},
+
+Your expense claim (Ref_No: {refno}) has been approved by {approver}.
+"""
+        },
+        "expenseclaim_reject": {
+            "subject": f"Your expense claim has been rejected",
+            "body": f"""
+Dear {applicant},
+
+Your expense claim (Ref_No: {refno}) has been rejected by {approver}.
+
+Please contact your supervisor for more information.
+"""
+        }
+    }
+
+    template = email_templates.get(mailtype)
+    if not template:
+        print(f"Unknown email type: {mailtype}")
+        return
+
+    msg = MIMEMultipart()
+    msg['From'] = sender_email
+    msg['To'] = recipient_email
+    msg['Subject'] = template['subject']
+    msg.attach(MIMEText(template['body'], 'plain'))
+    
+    # 添加 PDF 附件
+    if pdf_attachment and os.path.exists(pdf_attachment):
+        with open(pdf_attachment, 'rb') as f:
+            pdf = MIMEText(f.read(), 'base64', 'utf-8')
+            pdf.add_header('Content-Type', 'application/pdf')
+            pdf.add_header('Content-Disposition', 'attachment', 
+                         filename=os.path.basename(pdf_attachment))
+            msg.attach(pdf)
+    
+    try:
+        server = smtplib.SMTP(smtp_server, smtp_port)
+        server.starttls()
+        server.login(sender_email, sender_password)
+        server.sendmail(sender_email, recipient_email, msg.as_string())
+        print(f"Email sent successfully to {recipient_email}")
+    except Exception as e:
+        print(f"Failed to send email: {e}")
+    finally:
+        server.quit()
+
+def process_approval(refno, form_type, approver, next_approver=None):
+    """統一處理審批邏輯"""
+    db, cursor = get_db_connection()
+    try:
+        table = f'eform{form_type}'
+        query = f"""
+        SELECT u.email, u.username, e.total_amount
+        FROM {table} e
+        JOIN user u ON e.username = u.username
+        WHERE e.refno = %s
+        """
+        cursor.execute(query, (refno,))
+        result = cursor.fetchone()
+        
+        if not result:
+            raise Exception("Application not found")
+
+        if next_approver:
+            # 更新到下一個審���人
+            update_query = f"""
+            UPDATE {table}
+            SET approver = %s, approvedate = %s
+            WHERE refno = %s
+            """
+            cursor.execute(update_query, (next_approver, datetime.now(), refno))
+            
+            # 創建新的審批鏈接
+            token = create_approval_link(refno, 2)
+            approval_link = Config.get_approval_link(token)
+            
+            # 發送郵件給下一個審批人
+            next_approver_email = get_user_info(next_approver, ['email'])['email']
+            sendemail(f"{form_type}claim", next_approver_email, result['username'], 
+                     next_approver, refno, approval_link, result.get('total_amount'))
+        else:
+            # 最終審批
+            update_query = f"""
+            UPDATE {table}
+            SET status = 'Approved', approvedate2 = %s
+            WHERE refno = %s
+            """
+            cursor.execute(update_query, (datetime.now(), refno))
+            
+            # 處理文檔（如果是請假申請）
+            pdf_path = None
+            if form_type == 'leave':
+                pdf_created, pdf_path = process_document(refno, form_type, approver)
+            
+            # 發送郵件給申請人
+            sendemail(f"{form_type}claim_approved", result['email'], 
+                     result['username'], approver, refno, 
+                     pdf_attachment=pdf_path if pdf_path else None)
+        
+        db.commit()
+        return True
+    finally:
+        close_db_connection(db, cursor)
+
+# 基本路由
+@app.route('/')
+def base():
+    if 'username' in session:
+        return redirect(url_for('dashboard'))
+    return redirect(url_for('login'))
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        loginname = request.form['loginname']
+        password = request.form['password']
+        
+        db, cursor = get_db_connection()
+        try:
+            cursor.execute("""
+                SELECT * FROM user 
+                WHERE loginname = %s AND password = %s
+            """, (loginname, password))
+            user = cursor.fetchone()
+            
+            if user:
+                session['username'] = user['username']
+                session['loginname'] = user['loginname']
+                session['is_approver'] = bool(user['approver'])
+                session['is_hr'] = bool(user['hr'])
+                session['supperuser'] = bool(user['supperuser'])
+                return redirect(url_for('dashboard'))
+            else:
+                flash('Invalid username or password', 'error')
+        finally:
+            close_db_connection(db, cursor)
+            
+    return render_template('login.html')
+
+@app.route('/logout')
+def logout():
+    session.clear()
+    return redirect(url_for('login'))
+
+@app.route('/dashboard')
+@login_required
+def dashboard():
+    return render_template('dashboard.html',
+                         username=g.username,
+                         is_approver=g.is_approver,
+                         is_hr=g.is_hr)
+
+# 請假申請相關路由
+@app.route('/leave_application')
+@login_required
+def leave_application():
+    return render_template('leave_application.html',
+                         username=g.username,
+                         is_approver=g.is_approver,
+                         is_hr=g.is_hr)
+
+@app.route('/submit_leave', methods=['POST'])
+@login_required
+@handle_errors
+def submit_leave():
+    db, cursor = get_db_connection()
+    try:
+        # 生成參考編號
+        refno = generate_reference_number('L', 'eformleave')
+        
+        # 獲取表單數據
+        leave_type = request.form['leaveType']
+        start_date = request.form['startDate']
+        end_date = request.form['endDate']
+        start_time = request.form.get('startTime', 'FULL')
+        end_time = request.form.get('endTime', 'FULL')
+        reason = request.form.get('reason', '')
+        
+        # 獲取用戶信息
+        user_info = get_user_info(g.username, ['deparhead', 'department'])
+        deparhead = user_info['deparhead']
+        department = user_info['department']
+        
+        # 插入請假記錄
+        insert_query = """
+        INSERT INTO eformleave (
+            refno, username, leavetype, startdate, enddate,
+            start_time, end_time, reason, status, applytime,
+            approver, department
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """
+        cursor.execute(insert_query, (
+            refno, g.username, leave_type, start_date, end_date,
+            start_time, end_time, reason, 'Pending', datetime.now(),
+            deparhead, department
+        ))
+        
+        # 處理附件
+        uploaded_files = request.files.getlist('attachments[]')
+        if uploaded_files:
+            upload_folder = os.path.join(app.config['UPLOAD_FOLDER'], 'leave', refno)
+            os.makedirs(upload_folder, exist_ok=True)
+            
+            for file in uploaded_files:
+                if file and allowed_file(file.filename):
+                    filename = secure_filename(file.filename)
+                    file.save(os.path.join(upload_folder, filename))
+                    
+                    # 記錄附件信息
+                    cursor.execute("""
+                        INSERT INTO leave_attachments (refno, filename)
+                        VALUES (%s, %s)
+                    """, (refno, filename))
+        
+        # 準備請假文檔
+        replacements = {
+            'Ref_No': refno,
+            'Applicant': g.username,
+            'L1': leave_type,
+            'Total_Days': f'{start_date} to {end_date}'
+        }
+        prepare_document(refno, 'leave', 'leave_template.docx', replacements)
+        
+        # 創建審批鏈接
+        token = create_approval_link(refno)
+        approval_link = f"{Config.BASE_URL}/quick_approve/{token}"
+        
+        # 獲取審批人郵箱
+        approver_email = get_user_info(deparhead, ['email'])['email']
+        
+        db.commit()
+        
+        # 發送郵件通知
+        if approver_email:
+            sendemail("leaveapply", approver_email, g.username, deparhead, refno, approval_link)
+        
+        flash('Leave Application submitted successfully!', 'success')
+        return redirect(url_for('leave_application'))
+        
+    except Exception as e:
+        db.rollback()
+        flash(f'提交失敗：{str(e)}', 'error')
+        return redirect(url_for('leave_application'))
+
+@app.route('/withdraw_leave', methods=['POST'])
+@login_required
+@handle_errors
+def withdraw_leave():
+    data = request.get_json()
+    refno = data.get('refno')
+    
+    db, cursor = get_db_connection()
+    try:
+        # 檢查是否是本人的申請且狀態為Pending
+        query = """
+        SELECT approver FROM eformleave 
+        WHERE refno = %s AND username = %s AND status = 'Pending'
+        """
+        cursor.execute(query, (refno, g.username))
+        result = cursor.fetchone()
+        
+        if not result:
+            return jsonify({
+                'status': 'error',
+                'message': '無法撤回此申請'
+            }), 400
+            
+        approver = result['approver']
+        approver_email = get_user_info(approver, ['email'])['email']
+        
+        # 更新狀態為Withdrawn
+        update_query = """
+        UPDATE eformleave 
+        SET status = 'Withdrawn'
+        WHERE refno = %s
+        """
+        cursor.execute(update_query, (refno,))
+        
+        # 發送通知郵件
+        if approver_email:
+            sendemail(
+                "leaveapply_withdrawn", 
+                approver_email,
+                g.username,
+                approver,
+                refno
+            )
+        
+        db.commit()
+        return jsonify({
+            'status': 'success',
+            'message': '申請已撤回'
+        })
+        
+    except Exception as e:
+        db.rollback()
+        return jsonify({
+            'status': 'error',
+            'message': str(e)
+        }), 500
+
+# 費用申請相關路由
+@app.route('/expenses_claim')
+@login_required
+def expenses_claim():
+    return render_template('expenses_claim.html', 
+                         username=g.username,
+                         is_approver=g.is_approver,
+                         is_hr=g.is_hr)
+
+@app.route('/submit_expense', methods=['POST'])
+@login_required
+@handle_errors
+def submit_expense():
+    db, cursor = get_db_connection()
+    try:
+        # 生成新的 refno
+        refno = generate_reference_number('E', 'eformexpense')
+        
+        # 獲取用戶信息
+        user_info = get_user_info(g.username, ['deparhead', 'department', 'mange'])
+        deparhead = user_info['deparhead']
+        department = user_info['department']
+
+        # 保存主表數據
+        claim_date = request.form['claimDate']
+        total_amount = sum(float(amount) for amount in request.form.getlist('amounts[]'))
+        remarks = request.form.get('remarks', '')
+
+        # 處理文件上傳
+        uploaded_files = request.files.getlist('attachments[]')
+        attachment_names = []
+        
+        if uploaded_files:
+            upload_folder = os.path.join(app.config['UPLOAD_FOLDER'], 'expense', refno)
+            os.makedirs(upload_folder, exist_ok=True)
+            
+            for file in uploaded_files:
+                if file and allowed_file(file.filename):
+                    filename = secure_filename(file.filename)
+                    file.save(os.path.join(upload_folder, filename))
+                    attachment_names.append(filename)
+
+        # 插入主表數據
+        insert_query = """
+        INSERT INTO eformexpense (
+            refno, username, claim_date, total_amount, remarks,
+            status, applytime, approver, department, attachments
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """
+        cursor.execute(insert_query, (
+            refno, g.username, claim_date, total_amount, remarks,
+            'Pending', datetime.now(), deparhead, department,
+            ','.join(attachment_names) if attachment_names else None
+        ))
+
+        # 插入費用項目
+        dates = request.form.getlist('dates[]')
+        types = request.form.getlist('types[]')
+        descriptions = request.form.getlist('descriptions[]')
+        amounts = request.form.getlist('amounts[]')
+
+        items_query = """
+        INSERT INTO expense_items (
+            refno, expense_date, expense_type, description, amount
+        ) VALUES (%s, %s, %s, %s, %s)
+        """
+        for date, type_, desc, amount in zip(dates, types, descriptions, amounts):
+            cursor.execute(items_query, (refno, date, type_, desc, float(amount)))
+
+        # 創建審批鏈接
+        token = create_approval_link(refno)
+        approval_link = f"{Config.BASE_URL}/quick_approve_expense/{token}"
+
+        # 獲取審批人郵箱
+        approver_email = get_user_info(deparhead, ['email'])['email']
+
+        db.commit()
+
+        # 發送郵件給審批人
+        if approver_email:
+            sendemail(
+                "expenseclaim",
+                approver_email,
+                g.username,
+                deparhead,
+                refno,
+                approval_link,
+                total_amount
+            )
+
+        flash('Expense claim submitted successfully!', 'success')
+        return redirect(url_for('expenses_claim'))
+
+    except Exception as e:
+        db.rollback()
+        flash(f'Error submitting expense claim: {str(e)}', 'error')
+        return redirect(url_for('expenses_claim'))
+
+@app.route('/withdraw_expense', methods=['POST'])
+@login_required
+@handle_errors
+def withdraw_expense():
+    data = request.get_json()
+    refno = data.get('refno')
+    
+    db, cursor = get_db_connection()
+    try:
+        # 檢查是否是本人的申請且狀態為Pending
+        query = """
+        SELECT approver, status FROM eformexpense 
+        WHERE refno = %s AND username = %s
+        """
+        cursor.execute(query, (refno, g.username))
+        result = cursor.fetchone()
+        
+        if not result or result['status'] != 'Pending':
+            return jsonify({
+                'status': 'error',
+                'message': '無法撤回此申請'
+            }), 400
+            
+        # 更新狀態為Withdrawn
+        update_query = """
+        UPDATE eformexpense 
+        SET status = 'Withdrawn'
+        WHERE refno = %s AND username = %s AND status = 'Pending'
+        """
+        cursor.execute(update_query, (refno, g.username))
+        
+        # 撤銷所有未使用的快速審批鏈接
+        invalidate_links_query = """
+        UPDATE approval_links 
+        SET expired_at = NOW(), 
+            is_used = TRUE 
+        WHERE refno = %s 
+        AND is_used = FALSE 
+        AND expired_at > NOW()
+        """
+        cursor.execute(invalidate_links_query, (refno,))
+        
+        db.commit()
+        return jsonify({
+            'status': 'success',
+            'message': '申請已成功撤回'
+        })
+        
+    except Exception as e:
+        db.rollback()
+        return jsonify({
+            'status': 'error',
+            'message': str(e)
+        }), 500
+
+# HR 相關路由
+@app.route('/hr_leave_summary')
+@login_required
+def hr_leave_summary():
+    if not g.is_hr:
+        return "Unauthorized", 403
+        
+    db, cursor = get_db_connection()
+    try:
+        query = """
+        SELECT 
+            e.username,
+            e.leavetype,
+            e.startdate,
+            e.enddate,
+            e.start_time,
+            e.end_time,
+            e.status,
+            e.approver,
+            e.approvedate1,
+            CASE
+                WHEN e.startdate = e.enddate THEN
+                    CASE
+                        WHEN e.start_time = 'FULL' THEN 1
+                        WHEN e.start_time IN ('AM', 'PM') THEN 0.5
+                    END
+                ELSE
+                    DATEDIFF(e.enddate, e.startdate) + 
+                    CASE
+                        WHEN e.start_time = 'FULL' THEN 1
+                        WHEN e.start_time IN ('AM', 'PM') THEN 0.5
+                    END +
+                    CASE
+                        WHEN e.end_time = 'FULL' THEN 0
+                        WHEN e.end_time IN ('AM', 'PM') THEN -0.5
+                    END
+            END as leave_days,
+            u.department,
+            u.max_al_days
+        FROM eformleave e
+        JOIN user u ON e.username = u.username
+        WHERE e.status = 'Approved'
+        ORDER BY e.username, e.startdate DESC
+        """
+        cursor.execute(query)
+        leave_records = cursor.fetchall()
+        
+        # 按員工組織統計
+        summary = {}
+        for record in leave_records:
+            username = record['username']
+            if username not in summary:
+                summary[username] = {
+                    'department': record['department'],
+                    'total_days': 0,
+                    'max_al_days': record['max_al_days'],
+                    'leave_types': {},
+                    'records': []
+                }
+            
+            leave_type = record['leavetype']
+            days = record['leave_days']
+            
+            summary[username]['total_days'] += days
+            
+            if leave_type not in summary[username]['leave_types']:
+                summary[username]['leave_types'][leave_type] = 0
+            summary[username]['leave_types'][leave_type] += days
+            
+            summary[username]['records'].append(record)
+        
+        return render_template('hr_leave_summary.html',
+                             username=g.username,
+                             is_approver=g.is_approver,
+                             is_hr=g.is_hr,
+                             summary=summary)
+    finally:
+        close_db_connection(db, cursor)
+
+# 審批相關路由
+@app.route('/quick_approve/<token>', methods=['GET', 'POST'])
+def quick_approve(token):
+    db, cursor = get_db_connection()
+    try:
+        # 檢查token有效性
+        cursor.execute("""
+            SELECT refno, approvestep, is_used, expired_at 
+            FROM approval_links 
+            WHERE token = %s
+        """, (token,))
+        link = cursor.fetchone()
+        
+        if not link or link['is_used'] or link['expired_at'] < datetime.now():
+            flash('Invalid or expired approval link', 'error')
+            return redirect(url_for('login'))
+        
+        refno = link['refno']
+        approvestep = link['approvestep']
+        
+        # 獲取請假申請信息
+        cursor.execute("""
+            SELECT * FROM eformleave 
+            WHERE refno = %s
+        """, (refno,))
+        leave = cursor.fetchone()
+        
+        if not leave:
+            flash('Leave application not found', 'error')
+            return redirect(url_for('login'))
+        
+        if request.method == 'POST':
+            action = request.form.get('action')
+            if action == 'approve':
+                # 標記鏈接為已使用
+                cursor.execute("""
+                    UPDATE approval_links 
+                    SET is_used = TRUE 
+                    WHERE token = %s
+                """, (token,))
+                
+                # 處理審批
+                process_approval(refno, 'leave', leave['approver'])
+                
+                flash('Leave application approved successfully', 'success')
+            elif action == 'reject':
+                # 更新狀態為拒絕
+                cursor.execute("""
+                    UPDATE eformleave 
+                    SET status = 'Rejected', 
+                        approvedate = %s 
+                    WHERE refno = %s
+                """, (datetime.now(), refno))
+                
+                # 發送拒絕郵件
+                applicant_email = get_user_info(leave['username'], ['email'])['email']
+                if applicant_email:
+                    sendemail(
+                        "leaveapply_reject",
+                        applicant_email,
+                        leave['username'],
+                        leave['approver'],
+                        refno
+                    )
+                
+                flash('Leave application rejected', 'success')
+            
+            db.commit()
+            return redirect(url_for('login'))
+        
+        return render_template('quick_approve.html', leave=leave)
+        
+    except Exception as e:
+        db.rollback()
+        flash(f'Error processing approval: {str(e)}', 'error')
+        return redirect(url_for('login'))
+    finally:
+        close_db_connection(db, cursor)
+
+@app.route('/quick_approve_expense/<token>', methods=['GET', 'POST'])
+def quick_approve_expense(token):
+    db, cursor = get_db_connection()
+    try:
+        # 檢查token有效性
+        cursor.execute("""
+            SELECT refno, approvestep, is_used, expired_at 
+            FROM approval_links 
+            WHERE token = %s
+        """, (token,))
+        link = cursor.fetchone()
+        
+        if not link or link['is_used'] or link['expired_at'] < datetime.now():
+            flash('Invalid or expired approval link', 'error')
+            return redirect(url_for('login'))
+        
+        refno = link['refno']
+        approvestep = link['approvestep']
+        
+        # 獲取費用申請信息
+        cursor.execute("""
+            SELECT e.*, u.mange 
+            FROM eformexpense e
+            JOIN user u ON e.approver = u.username
+            WHERE e.refno = %s
+        """, (refno,))
+        expense = cursor.fetchone()
+        
+        if not expense:
+            flash('Expense claim not found', 'error')
+            return redirect(url_for('login'))
+        
+        # 獲取費用項目
+        cursor.execute("""
+            SELECT * FROM expense_items 
+            WHERE refno = %s
+        """, (refno,))
+        items = cursor.fetchall()
+        
+        if request.method == 'POST':
+            action = request.form.get('action')
+            if action == 'approve':
+                # 標記鏈接為已使用
+                cursor.execute("""
+                    UPDATE approval_links 
+                    SET is_used = TRUE 
+                    WHERE token = %s
+                """, (token,))
+                
+                # 處理審批
+                process_approval(refno, 'expense', expense['approver'], expense['mange'])
+                
+                flash('Expense claim approved successfully', 'success')
+            elif action == 'reject':
+                # 更新狀態為拒絕
+                cursor.execute("""
+                    UPDATE eformexpense 
+                    SET status = 'Rejected', 
+                        approvedate = %s 
+                    WHERE refno = %s
+                """, (datetime.now(), refno))
+                
+                # 發送拒絕郵件
+                applicant_email = get_user_info(expense['username'], ['email'])['email']
+                if applicant_email:
+                    sendemail(
+                        "expenseclaim_reject",
+                        applicant_email,
+                        expense['username'],
+                        expense['approver'],
+                        refno
+                    )
+                
+                flash('Expense claim rejected', 'success')
+            
+            db.commit()
+            return redirect(url_for('login'))
+        
+        return render_template('quick_approve_expense.html', 
+                             expense=expense, 
+                             items=items)
+        
+    except Exception as e:
+        db.rollback()
+        flash(f'Error processing approval: {str(e)}', 'error')
+        return redirect(url_for('login'))
+    finally:
+        close_db_connection(db, cursor)
+
+# 文件下載路由
+@app.route('/download/<form_type>/<refno>/<filename>')
+@login_required
+def download_file(form_type, refno, filename):
+    try:
+        upload_folder = os.path.join(app.config['UPLOAD_FOLDER'], form_type, refno)
+        return send_from_directory(upload_folder, filename)
+    except Exception as e:
+        flash(f'Error downloading file: {str(e)}', 'error')
+        return redirect(url_for('dashboard'))
+
+# 文件訪問路由
+@app.route('/capfile/<path:filename>')
+def capfile(filename):
+    """處理靜態文件訪問"""
+    return send_from_directory('capfile', filename)
+
+# 修改密碼路由
+@app.route('/change_password', methods=['POST'])
+@login_required
+@handle_errors
+def change_password():
+    data = request.get_json()
+    old_password = data.get('oldPassword')
+    new_password = data.get('newPassword')
+    
+    if not old_password or not new_password:
+        return jsonify({
+            'status': 'error',
+            'message': '請提供舊密碼和新密碼'
+        }), 400
+    
+    db, cursor = get_db_connection()
+    try:
+        # 驗證舊密碼
+        cursor.execute("""
+            SELECT password FROM user 
+            WHERE username = %s AND password = %s
+        """, (g.username, old_password))
+        
+        if not cursor.fetchone():
+            return jsonify({
+                'status': 'error',
+                'message': '舊密碼不正確'
+            }), 400
+        
+        # 更新密碼
+        cursor.execute("""
+            UPDATE user 
+            SET password = %s 
+            WHERE username = %s
+        """, (new_password, g.username))
+        
+        db.commit()
+        
+        return jsonify({
+            'status': 'success',
+            'message': '密碼已成功更新'
+        })
+        
+    except Exception as e:
+        db.rollback()
+        return jsonify({
+            'status': 'error',
+            'message': str(e)
+        }), 500
+    finally:
+        close_db_connection(db, cursor)
+
+# 審批相關路由
+@app.route('/a_expenses_claim')
+@login_required
+def a_expenses_claim():
+    if not g.is_approver:
+        return "Unauthorized", 403
+    return render_template('approve_expenses.html',
+                         username=g.username,
+                         is_approver=g.is_approver,
+                         is_hr=g.is_hr)
+
+@app.route('/a_leave_app')
+@login_required
+def a_leave_app():
+    if not g.is_approver:
+        return "Unauthorized", 403
+    return render_template('approve_leave.html',
+                         username=g.username,
+                         is_approver=g.is_approver,
+                         is_hr=g.is_hr)
+
+# 申請狀態相關路由
+@app.route('/s_expenses_claim')
+@login_required
+def s_expenses_claim():
+    return render_template('status_expenses.html',
+                         username=g.username,
+                         is_approver=g.is_approver,
+                         is_hr=g.is_hr)
+
+@app.route('/s_leave_app')
+@login_required
+def s_leave_app():
+    return render_template('status_leave.html',
+                         username=g.username,
+                         is_approver=g.is_approver,
+                         is_hr=g.is_hr)
+
+# 用戶管理路由
+@app.route('/usersetting')
+@login_required
+def usersetting():
+    if not session.get('supperuser'):
+        return "Unauthorized", 403
+    return render_template('user_setting.html',
+                         username=g.username,
+                         is_approver=g.is_approver,
+                         is_hr=g.is_hr)
+
+if __name__ == '__main__':
+    app.run(debug=True)

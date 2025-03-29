@@ -1,0 +1,441 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container mt-4">
+    <h2>User Management</h2>
+    
+    <!-- 新增用戶按鈕 -->
+    <button class="btn btn-primary mb-3" onclick="showAddUserForm()">
+        Add User
+    </button>
+    
+    <!-- 用戶列表表格 -->
+    <div class="table-responsive">
+        <table class="table table-bordered border-secondary table-hover" id="userTable">
+            <thead>
+                <tr class="text-center align-middle bg-light">
+                    <th class="border border-secondary">Loginname</th>
+                    <th class="border border-secondary">Username</th>
+                    <th class="border border-secondary">Department</th>
+                    <th class="border border-secondary">User Group</th>
+                    <th class="border border-secondary">Email</th>
+                    <th class="border border-secondary" style="width: 80px;">Approver</th>
+                    <th class="border border-secondary" style="width: 80px;">Supperuser</th>
+                    <th class="border border-secondary">Department Head</th>
+                    <th class="border border-secondary">Manager</th>
+                    <th class="border border-secondary" style="width: 80px;">AL Days</th>
+                    <th class="border border-secondary" style="width: 160px;">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for user in users %}
+                <tr class="align-middle">
+                    <td class="text-center border border-secondary">{{ user.loginname }}</td>
+                    <td class="text-center border border-secondary">{{ user.username }}</td>
+                    <td class="text-center border border-secondary">{{ user.department }}</td>
+                    <td class="text-center border border-secondary">{{ user.usergroup }}</td>
+                    <td class="text-center border border-secondary">{{ user.email }}</td>
+                    <td class="text-center border border-secondary">
+                        <input type="checkbox" class="form-check-input" 
+                               {% if user.approver %}checked{% endif %} disabled>
+                    </td>
+                    <td class="text-center border border-secondary">
+                        <input type="checkbox" class="form-check-input" 
+                               {% if user.supperuser %}checked{% endif %} disabled>
+                    </td>
+                    <td class="text-center border border-secondary">{{ user.deparhead }}</td>
+                    <td class="text-center border border-secondary">{{ user.mange }}</td>
+                    <td class="text-center border border-secondary">{{ user.max_al_days }}</td>
+                    <td class="text-center border border-secondary">
+                        <div class="d-flex justify-content-center gap-2">
+                            <button class="btn btn-sm btn-primary" 
+                                    onclick="editUser('{{ user.loginname }}')">Edit</button>
+                            <button class="btn btn-sm btn-danger" 
+                                    onclick="deleteUser('{{ user.loginname }}')">Delete</button>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    
+    <!-- 新增用戶表單（初始隱藏） -->
+    <div id="addUserFormContainer" style="display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); 
+         background: white; padding: 20px; border-radius: 8px; box-shadow: 0 0 10px rgba(0,0,0,0.1); z-index: 1000; width: 80%; max-width: 500px;">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h5>Add User</h5>
+            <button type="button" class="btn-close" onclick="hideAddUserForm()"></button>
+        </div>
+        <form id="addUserForm">
+            <div class="mb-3">
+                <label class="form-label">Loginname</label>
+                <input type="text" class="form-control" name="loginname" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Username</label>
+                <input type="text" class="form-control" name="username" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Password</label>
+                <input type="password" class="form-control" name="password" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Department</label>
+                <input type="text" class="form-control" name="department" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">User Group</label>
+                <input type="text" class="form-control" name="usergroup">
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Email</label>
+                <input type="email" class="form-control" name="email" required>
+            </div>
+            <div class="mb-3">
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" name="approver">
+                    <label class="form-check-label">Approver</label>
+                </div>
+            </div>
+            <div class="mb-3">
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" name="supperuser">
+                    <label class="form-check-label">Supperuser</label>
+                </div>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Department Head</label>
+                <input type="text" class="form-control" name="deparhead">
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Manager</label>
+                <input type="text" class="form-control" name="mange">
+            </div>
+            <div class="mb-3">
+                <label class="form-label">AL Days</label>
+                <input type="number" class="form-control" name="max_al_days" value="0">
+            </div>
+            <div class="text-end">
+                <button type="button" class="btn btn-secondary me-2" onclick="hideAddUserForm()">Cancel</button>
+                <button type="button" class="btn btn-primary" onclick="saveUser()">Save</button>
+            </div>
+        </form>
+    </div>
+    
+    <!-- 編輯用戶表單（初始隱藏） -->
+    <div id="editUserFormContainer" style="display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); 
+         background: white; padding: 20px; border-radius: 8px; box-shadow: 0 0 10px rgba(0,0,0,0.1); z-index: 1000; width: 80%; max-width: 500px;">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h5>Edit User</h5>
+            <button type="button" class="btn-close" onclick="hideEditUserForm()"></button>
+        </div>
+        <form id="editUserForm">
+            <input type="hidden" name="loginname" id="edit_loginname">
+            <div class="mb-3">
+                <label class="form-label">Username</label>
+                <input type="text" class="form-control" name="username" id="edit_username" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Password</label>
+                <input type="password" class="form-control" name="password" id="edit_password" placeholder="Leave blank to not change password">
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Department</label>
+                <input type="text" class="form-control" name="department" id="edit_department" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">User Group</label>
+                <input type="text" class="form-control" name="usergroup" id="edit_usergroup">
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Email</label>
+                <input type="email" class="form-control" name="email" id="edit_email" required>
+            </div>
+            <div class="mb-3">
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" name="approver" id="edit_approver">
+                    <label class="form-check-label">Approver</label>
+                </div>
+            </div>
+            <div class="mb-3">
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" name="supperuser" id="edit_supperuser">
+                    <label class="form-check-label">Supperuser</label>
+                </div>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Department Head</label>
+                <input type="text" class="form-control" name="deparhead" id="edit_deparhead">
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Manager</label>
+                <input type="text" class="form-control" name="mange" id="edit_mange">
+            </div>
+            <div class="mb-3">
+                <label class="form-label">AL Days</label>
+                <input type="number" class="form-control" name="max_al_days" id="edit_max_al_days" value="0">
+            </div>
+            <div class="text-end">
+                <button type="button" class="btn btn-secondary me-2" onclick="hideEditUserForm()">Cancel</button>
+                <button type="button" class="btn btn-primary" onclick="updateUser()">Save</button>
+            </div>
+        </form>
+    </div>
+    
+    <!-- 背景遮罩 -->
+    <div id="overlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
+         background: rgba(0,0,0,0.5); z-index: 999;"></div>
+</div>
+
+<script>
+// 顯示新增用戶表單
+function showAddUserForm() {
+    document.getElementById('addUserFormContainer').style.display = 'block';
+    document.getElementById('overlay').style.display = 'block';
+    document.getElementById('addUserForm').reset();
+}
+
+// 隱藏新增用戶表單
+function hideAddUserForm() {
+    document.getElementById('addUserFormContainer').style.display = 'none';
+    document.getElementById('overlay').style.display = 'none';
+}
+
+// 新增用戶
+function saveUser() {
+    const form = document.getElementById('addUserForm');
+    const formData = new FormData(form);
+    const data = Object.fromEntries(formData.entries());
+    
+    // 處理複選框
+    data.approver = formData.get('approver') === 'on';
+    data.supperuser = formData.get('supperuser') === 'on';
+    
+    fetch('/api/user', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(data)
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.error) {
+            alert(data.error);
+        } else {
+            hideAddUserForm();
+            location.reload();
+        }
+    });
+}
+
+// 刪除用戶
+function deleteUser(loginname) {
+    if (confirm('confirm to delete this user?')) {
+        fetch('/api/user', {
+            method: 'DELETE',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ loginname })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                alert(data.error);
+            } else {
+                location.reload();
+            }
+        });
+    }
+}
+
+// 顯示編輯用戶表單
+function showEditUserForm() {
+    document.getElementById('editUserFormContainer').style.display = 'block';
+    document.getElementById('overlay').style.display = 'block';
+}
+
+// 隱藏編輯用戶表單
+function hideEditUserForm() {
+    document.getElementById('editUserFormContainer').style.display = 'none';
+    document.getElementById('overlay').style.display = 'none';
+}
+
+// 編輯用戶
+function editUser(loginname) {
+    // 獲取用戶數據
+    fetch(`/api/user/${loginname}`)
+        .then(response => response.json())
+        .then(user => {
+            if (user.error) {
+                alert(user.error);
+                return;
+            }
+            
+            // 填充表單
+            document.getElementById('edit_loginname').value = user.loginname;
+            document.getElementById('edit_username').value = user.username;
+            document.getElementById('edit_department').value = user.department;
+            document.getElementById('edit_usergroup').value = user.usergroup;
+            document.getElementById('edit_email').value = user.email;
+            document.getElementById('edit_approver').checked = user.approver;
+            document.getElementById('edit_supperuser').checked = user.supperuser;
+            document.getElementById('edit_deparhead').value = user.deparhead;
+            document.getElementById('edit_mange').value = user.mange;
+            document.getElementById('edit_max_al_days').value = user.max_al_days;
+            
+            // 顯示表單
+            showEditUserForm();
+        });
+}
+
+// 更新用戶
+function updateUser() {
+    const form = document.getElementById('editUserForm');
+    const formData = new FormData(form);
+    const data = Object.fromEntries(formData.entries());
+    
+    // 處理複選框
+    data.approver = formData.get('approver') === 'on';
+    data.supperuser = formData.get('supperuser') === 'on';
+    
+    // 如果密碼為空，從數據中移除
+    if (!data.password) {
+        delete data.password;
+    }
+    
+    fetch('/api/user', {
+        method: 'PUT',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(data)
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.error) {
+            alert(data.error);
+        } else {
+            hideEditUserForm();
+            location.reload();
+        }
+    });
+}
+</script>
+
+<style>
+    .table {
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    
+    .table thead th {
+        background-color: #f8f9fa;
+        border-bottom: 2px solid #6c757d !important;
+    }
+    
+    .table td, .table th {
+        padding: 0.75rem;
+        vertical-align: middle;
+    }
+    
+    .table-hover tbody tr:hover {
+        background-color: rgba(0,123,255,0.05);
+    }
+    
+    .table-bordered > :not(caption) > * > * {
+        border-width: 1px !important;
+    }
+    
+    .border-secondary {
+        border-color: #dee2e6 !important;
+    }
+    
+    .table-striped > tbody > tr:nth-of-type(odd) > * {
+        background-color: rgba(0,0,0,.02);
+    }
+    
+    .bg-light {
+        background-color: #f8f9fa !important;
+    }
+
+    /* 按鈕樣式優化 */
+    .btn-sm {
+        padding: 0.25rem 0.5rem;
+        font-size: 0.875rem;
+        border-radius: 0.2rem;
+    }
+
+    .btn-primary {
+        background-color: #0d6efd;
+        border-color: #0d6efd;
+    }
+
+    .btn-primary:hover {
+        background-color: #0b5ed7;
+        border-color: #0a58ca;
+    }
+
+    .btn-danger {
+        background-color: #dc3545;
+        border-color: #dc3545;
+    }
+
+    .btn-danger:hover {
+        background-color: #bb2d3b;
+        border-color: #b02a37;
+    }
+
+    /* 表單控件樣式 */
+    .form-check-input {
+        margin-top: 0.3rem;
+        cursor: pointer;
+    }
+
+    .form-check-input:checked {
+        background-color: #0d6efd;
+        border-color: #0d6efd;
+    }
+
+    /* 表格響應式優化 */
+    .table-responsive {
+        margin-bottom: 2rem;
+        border-radius: 0.5rem;
+        overflow: hidden;
+    }
+
+    /* 確保表格內容垂直居中 */
+    .align-middle {
+        vertical-align: middle !important;
+    }
+
+    /* 添加表格標題行的樣式 */
+    thead tr {
+        background-color: #f8f9fa;
+        font-weight: 500;
+    }
+
+    /* 優化複選框的位置 */
+    td .form-check-input {
+        margin: 0;
+        position: relative;
+        top: 2px;
+    }
+
+    /* 添加按鈕組的樣式 */
+    .d-flex.gap-2 {
+        gap: 0.5rem !important;
+    }
+
+    /* 確保按鈕寬度一致 */
+    .btn-sm {
+        min-width: 60px;
+    }
+
+    /* 優化表格列寬度 */
+    .table th {
+        white-space: nowrap;
+    }
+</style>
+{% endblock %}

@@ -1,0 +1,311 @@
+{% extends "base.html" %}
+
+{% block title %}Leave or trip Application{% endblock %}
+
+{% block additional_css %}
+    <style>
+        /* 複製 h1.html 的樣式 */
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            min-height: 100vh;
+        }
+
+        #sidebar {
+            width: 250px;
+            background-color: #f1f1f1;
+            padding: 20px;
+            height: 100vh;
+            position: fixed;
+        }
+
+        #sidebar ul {
+            list-style-type: none;
+            padding: 0;
+        }
+
+        #sidebar li {
+            margin: 10px 0;
+        }
+
+        #sidebar a {
+            text-decoration: none;
+            color: #333;
+        }
+
+        #userInfo {
+            position: fixed;
+            top: 0;
+            right: 0;
+            padding: 20px;
+            background-color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 20px;
+        }
+
+        #content {
+            margin-left: 250px;
+            padding: 20px 20px 20px 0;
+            flex-grow: 1;
+        }
+
+        .content-frame {
+            border: 1px solid #ddd;
+            padding: 20px;
+            min-height: 500px;
+            background-color: #fff;
+            border-radius: 5px;
+            margin-left: 20px;
+        }
+
+        .logout-btn {
+            padding: 8px 15px;
+            background-color: #f44336;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        /* 表單容器置中 */
+        .form-container {
+            max-width: 800px;
+            margin: 0;
+            padding: 0;
+        }
+
+        /* 請假表單的樣式 */
+        .form-group {
+            margin-bottom: 15px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+
+        .form-group input, .form-group select, .form-group textarea {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+
+        .form-group textarea {
+            height: 100px;
+        }
+
+        .submit-btn {
+            background-color: #4CAF50;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .submit-btn:hover {
+            background-color: #45a049;
+        }
+
+        /* Flash 消息樣式 */
+        .alert {
+            padding: 15px;
+            margin-bottom: 20px;
+            border: 1px solid transparent;
+            border-radius: 4px;
+        }
+
+        .alert-success {
+            color: #155724;
+            background-color: #d4edda;
+            border-color: #c3e6cb;
+        }
+
+        .alert-error {
+            color: #721c24;
+            background-color: #f8d7da;
+            border-color: #f5c6cb;
+        }
+
+        /* 文件上傳相關樣式 */
+        .file-hint {
+            display: block;
+            color: #666;
+            font-size: 0.8em;
+            margin-top: 5px;
+        }
+
+        input[type="file"] {
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        .file-error {
+            color: #dc3545;
+            font-size: 0.8em;
+            margin-top: 5px;
+        }
+
+        /* 修改 content 的樣式 */
+        #content {
+            margin-left: 150px;
+            padding: 20px 20px 20px 0;
+            flex-grow: 1;
+        }
+
+        .content-frame {
+            border: 1px solid #ddd;
+            padding: 20px;
+            min-height: 500px;
+            background-color: #fff;
+            border-radius: 5px;
+            margin-left: 20px;
+        }
+
+        /* 修改表單容器的樣式 */
+        .form-container {
+            max-width: 800px;
+            margin: 0;
+            padding: 0;
+        }
+    </style>
+    {% endblock %}
+
+    {% block content %}
+
+    <!-- Main Content Area -->
+    <div id="content">
+        <div class="content-frame">
+            <div class="form-container">
+                <!-- Flash 消息顯示區域 -->
+                {% with messages = get_flashed_messages(with_categories=true) %}
+                    {% if messages %}
+                        {% for category, message in messages %}
+                            <div class="alert alert-{{ category }}">
+                                {{ message }}
+                            </div>
+                        {% endfor %}
+                    {% endif %}
+                {% endwith %}
+                
+                <h2>Leave and Trip Application Form</h2>
+                <form action="/submit_leave" method="POST" enctype="multipart/form-data">
+                    <div class="form-group">
+                        <label for="leave_type">Leave Type:</label>
+                        <select id="leave_type" name="leave_type" required>
+                            <option value="">Select Leave Type</option>
+                            <option value="annual">Annual Leave</option>
+                            <option value="sick">Sick Leave</option>
+                            <option value="unpaid">Unpaid leave</option>
+                            <option value="medical">Medical</option>
+                            <option value="trip">Trip</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="start_date">Start Date:</label>
+                        <input type="date" id="start_date" name="start_date" required>
+                        <select id="start_time" name="start_time">
+                            <option value="FULL">Full Day</option>
+                            <option value="AM">AM</option>
+                            <option value="PM">PM</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="end_date">End Date:</label>
+                        <input type="date" id="end_date" name="end_date" required>
+                        <select id="end_time" name="end_time">
+                            <option value="FULL">Full Day</option>
+                            <option value="AM">AM</option>
+                            <option value="PM">PM</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="reason">Reason:</label>
+                        <textarea id="reason" name="reason" placeholder="Please enter the remark for leave"></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="attachments">Upload Documents：</label>
+                        <input type="file" id="attachments" name="attachments" multiple>
+                        <small class="file-hint">support file type：PDF, DOC, DOCX, JPG, PNG。Max file size：20MB</small>
+                    </div>
+
+                    <button type="submit" class="submit-btn">Submit Application</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    document.getElementById('attachments').addEventListener('change', function(e) {
+        const files = e.target.files;
+        const maxSize = 20 * 1024 * 1024; // 20MB
+        const allowedTypes = ['application/pdf', 'application/msword', 
+                             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                             'image/jpeg', 'image/png'];
+        
+        // 移除舊的錯誤消息
+        const oldError = document.querySelector('.file-error');
+        if (oldError) oldError.remove();
+
+        for (let file of files) {
+            if (file.size > maxSize) {
+                const error = document.createElement('div');
+                error.className = 'file-error';
+                error.textContent = `file ${file.name} over 20MB limit`;
+                e.target.parentNode.appendChild(error);
+                e.target.value = '';
+                return;
+            }
+            
+            if (!allowedTypes.includes(file.type)) {
+                const error = document.createElement('div');
+                error.className = 'file-error';
+                error.textContent = `file ${file.name} type not supported`;
+                e.target.parentNode.appendChild(error);
+                e.target.value = '';
+                return;
+            }
+        }
+    });
+
+    document.addEventListener('DOMContentLoaded', function() {
+        const startDateInput = document.querySelector('input[name="start_date"]');
+        const endDateInput = document.querySelector('input[name="end_date"]');
+        
+        function validateDates() {
+            const startDate = new Date(startDateInput.value);
+            const endDate = new Date(endDateInput.value);
+            
+            if (endDate < startDate) {
+                alert('End date cannot be earlier than start date!');
+                endDateInput.value = ''; // 清空結束日期
+                return false;
+            }
+            return true;
+        }
+        
+        // 當結束日期改變時進行驗證
+        endDateInput.addEventListener('change', validateDates);
+        
+        // 表單提交時也進行驗證
+        document.querySelector('form').addEventListener('submit', function(e) {
+            if (!validateDates()) {
+                e.preventDefault(); // 阻止表單提交
+            }
+        });
+    });
+    </script>
+
+{% endblock %}

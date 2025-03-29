@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Dashboard</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            min-height: 100vh;
+        }
+
+        #sidebar {
+            width: 250px;
+            background-color: #f1f1f1;
+            padding: 20px;
+            height: 100vh;
+            position: fixed;
+        }
+
+        #sidebar ul {
+            list-style-type: none;
+            padding: 0;
+        }
+
+        #sidebar li {
+            margin: 10px 0;
+        }
+
+        #sidebar a {
+            text-decoration: none;
+            color: #333;
+        }
+
+        #userInfo {
+            position: fixed;
+            top: 0;
+            right: 0;
+            padding: 20px;
+            background-color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 20px;
+        }
+
+        #userInfo p {
+            margin: 0;
+        }
+
+        #content {
+            margin-left: 250px;
+            padding: 80px 20px 20px;
+            flex-grow: 1;
+        }
+
+        .content-frame {
+            border: 1px solid #ddd;
+            padding: 20px;
+            min-height: 500px;
+            background-color: #fff;
+            border-radius: 5px;
+        }
+
+        .logout-btn {
+            padding: 8px 15px;
+            background-color: #f44336;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .logout-btn:hover {
+            background-color: #d32f2f;
+        }
+    </style>
+</head>
+<body>
+    <!-- Left Sidebar -->
+    <div id="sidebar">
+        {% if is_approver %}
+        <h2>Approval</h2>
+        <ul>
+            <li><a href="/a_expenses_claim">Expenses Claim</a></li>
+            <li><a href="/a_leave_app">Leave Application</a></li>
+        </ul>
+        {% endif %}
+        
+        <h2>eForm</h2>
+        <ul>
+            <li><a href="/expenses_claim">Expenses Claim</a></li>
+            <li><a href="/leave_application">Leave Application</a></li>
+        </ul>
+        <h2>Eform Status</h2>
+        <ul>
+            <li><a href="/s_expenses_claim">Expenses Claim</a></li>
+            <li><a href="/s_leave_app">Leave Application</a></li>
+        </ul>
+    </div>
+
+    <!-- Right Top Corner -->
+    <div id="userInfo">
+        <p>Welcome, {{ username }} </p>
+        <button class="logout-btn" type="button" onclick="location.href='/logout'">Logout</button>
+    </div>
+
+    <!-- Main Content Area -->
+    <div id="content">
+        <div class="content-frame">
+            <!-- 動態內容將在這裡顯示 -->
+            <h2>Welcome to Dashboard</h2>
+            <p>Please select an option from the sidebar.</p>
+        </div>
+    </div>
+</body>
+</html>

@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+
+{% block title %}Leave Approval{% endblock %}
+
+{% block additional_css %}
+<style>
+    .attachment-list {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+    }
+    .attachment-item {
+        display: flex;
+        align-items: center;
+        margin-bottom: 5px;
+    }
+    .attachment-icon {
+        margin-right: 5px;
+    }
+    .download-link {
+        color: #0066cc;
+        text-decoration: none;
+    }
+    .download-link:hover {
+        text-decoration: underline;
+    }
+    .no-attachments {
+        color: #666;
+        font-style: italic;
+    }
+    .approve-btn {
+        background-color: #4CAF50;
+        color: white;
+        border: none;
+        padding: 5px 10px;
+        border-radius: 3px;
+        cursor: pointer;
+        margin-right: 5px;
+    }
+    .reject-btn {
+        background-color: #f44336;
+        color: white;
+        border: none;
+        padding: 5px 10px;
+        border-radius: 3px;
+        cursor: pointer;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<h2>Leave and Trip Application Approval</h2>
+<table border="1" style="width: 100%; border-collapse: collapse;">
+    <thead>
+        <tr>
+            <th>Action</th>
+            <th>Refno</th>
+            <th>Username</th>
+            <th>Leave Type</th>
+            <th>Start Date</th>
+            <th>End Date</th>
+            <th>Apply Time</th>
+            <th>Status</th>
+            <th>Remark</th>
+            <th>Attachment</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for leave in leave_requests %}
+        <tr>
+            <td>
+                <button onclick="approveLeave('{{ leave.refno }}')" class="approve-btn">Approve</button>
+                <button onclick="rejectLeave('{{ leave.refno }}')" class="reject-btn">Reject</button>
+            </td>
+            <td>{{ leave.refno }}</td>
+            <td>{{ leave.username }}</td>
+            <td>{{ leave.leavetype }}</td>
+            <td>{{ leave.startdate }}</td>
+            <td>{{ leave.enddate }}</td>
+            <td>{{ leave.applytime }}</td>
+            <td>{{ leave.status }}</td>
+            <td>{{ leave.reason }}</td>
+            <td>
+                {% if leave.attachments %}
+                    <ul class="attachment-list">
+                        {% for filename in leave.attachments.split(',') %}
+                            <li class="attachment-item">
+                                <span class="attachment-icon">📎</span>
+                                <a href="/download_attachment/{{ leave.refno }}/{{ filename }}" 
+                                   class="download-link" 
+                                   target="_blank">
+                                    {{ filename }}
+                                </a>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <span class="no-attachments">No Attachment</span>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function approveLeave(refno) {
+    if (confirm('Confirm to approve this leave application?')) {
+        fetch('/approve_leave', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({refno: refno})
+        }).then(response => {
+            if (response.ok) {
+                location.reload();
+            }
+        });
+    }
+}
+
+function rejectLeave(refno) {
+    if (confirm('Confirm to reject this leave application?')) {
+        fetch('/reject_leave', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({refno: refno})
+        }).then(response => {
+            if (response.ok) {
+                location.reload();
+            }
+        });
+    }
+}
+</script>
+{% endblock %}
